@@ -4,6 +4,7 @@ import {Buffer} from "buffer";
 import {MediaType} from "../core/media-type";
 import {PrimitiveMultiValueMap} from "../utils/collections";
 import {Unmarshal} from "./unmarshal";
+import {TextDecoder} from "util";
 
 export abstract class Entity<T> implements Marshal<T> {
 
@@ -30,7 +31,7 @@ export abstract class Entity<T> implements Marshal<T> {
 export class StringEntity extends Entity<string> implements Unmarshal<string> {
 
     constructor(private _data: string = "") {
-        super(MediaType.ANY_TEXT_TYPE);
+        super(MediaType.TEXT_PLAIN_TYPE);
     }
 
     marshal(): Promise<Uint8Array | Readable> {
@@ -38,7 +39,13 @@ export class StringEntity extends Entity<string> implements Unmarshal<string> {
     }
 
     unmarshal(bytes: Buffer, mediaType?: MediaType): Promise<string> {
-        return Promise.resolve(bytes.toString("utf-8"));
+        const charset = mediaType?.getParameter("charset") || "utf-8";
+
+        try {
+            return Promise.resolve(new TextDecoder(charset).decode(bytes));
+        } catch (error) {
+            return Promise.reject(error);
+        }
     }
 
 }
@@ -94,29 +101,21 @@ export class FormUrlEncoded extends Entity<string> {
     }
 
     marshal(): Promise<Uint8Array | Readable> {
-        let body;
+        const parameters = new URLSearchParams();
 
         if (this._entity instanceof PrimitiveMultiValueMap) {
-            body = encodeURI(
-                Object.entries(
-                    Object.fromEntries(
-                        this._entity.entries()
-                    )
-                ).map(([k, values]) => {
-                    const r: string[] = [];
-
-                    for (const value of values) {
-                        r.push(`${k}=${value}`);
-                    }
-
-                    return r.join("&");
-
-                }).join("&"));
+            for (const [key, values] of this._entity.entries()) {
+                for (const value of values) {
+                    parameters.append(key, String(value));
+                }
+            }
         } else {
-            body = encodeURI(Object.entries(this._entity).map(([k, v]) => `${k}=${v}`).join("&"));
+            for (const [key, value] of Object.entries(this._entity)) {
+                parameters.append(key, value);
+            }
         }
 
-        return Promise.resolve(Buffer.from(body));
+        return Promise.resolve(Buffer.from(parameters.toString()));
     }
 
 }

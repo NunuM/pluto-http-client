@@ -13,7 +13,6 @@ export class ClientBuilder {
     private _headers: MultiValueMap<Header>;
     private _filters: TreeMultiValueMap<number, Filter>;
     private _agent?: http.Agent | https.Agent;
-    private _http2: boolean = false;
 
     constructor() {
         this._filters = new TreeMultiValueMap(new NumberComparator());
@@ -42,7 +41,13 @@ export class ClientBuilder {
     }
 
     withHeader(name: string, value: string): ClientBuilder {
-        this.headers.add(new Header(name, value));
+        this.headers.set(new Header(name, value));
+
+        return this;
+    }
+
+    addHeader(name: string, value: string): ClientBuilder {
+        this.headers.append(new Header(name, value));
 
         return this;
     }
@@ -54,15 +59,13 @@ export class ClientBuilder {
         return this;
     }
 
-    withHttp2(): ClientBuilder {
-        this._http2 = true;
-
+    withHttp2(): Http2ClientBuilder {
         const builder = new Http2ClientBuilder();
 
         builder._timeout = this._timeout;
         builder._allowInsecure = this._allowInsecure;
-        builder._filters = this._filters;
-        builder._headers = this._headers;
+        builder._filters = this._filters.clone();
+        builder._headers = this._headers.clone();
 
         return builder;
     }
@@ -80,7 +83,7 @@ export class ClientBuilder {
     }
 
     header(key: string, value: string): ClientBuilder {
-        this._headers.add(new Header(key, value))
+        this._headers.set(new Header(key, value))
         return this;
     }
 
@@ -94,20 +97,20 @@ export class ClientBuilder {
 
     build(): Client {
         return new Client(
-            this.headers,
-            this.filters,
+            this.headers.clone(),
+            this.filters.clone(),
             this._allowInsecure,
             this.timeout,
             this._agent)
     }
 }
 
-class Http2ClientBuilder extends ClientBuilder {
+export class Http2ClientBuilder extends ClientBuilder {
 
-    build(): Client {
+    build(): Http2Client {
         return new Http2Client(
-            this.headers,
-            this.filters,
+            this.headers.clone(),
+            this.filters.clone(),
             this.allowInsecure,
             this.timeout)
     }

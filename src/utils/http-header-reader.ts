@@ -1,4 +1,4 @@
-import {Cookie} from "../core/cookie";
+import {Cookie, SameSite} from "../core/cookie";
 
 export enum Event {
     Token, QuotedString, Comment, Separator, Control
@@ -392,41 +392,111 @@ export class HttpHeaderReader {
             return;
         }
 
-        let cookie: Cookie | undefined = undefined;
+        const segments = HttpHeaderReader.splitCookieHeader(header);
+        const [pair, ...attributes] = segments;
+        const separator = pair.indexOf("=");
+        const name = (separator === -1 ? pair : pair.slice(0, separator)).trim();
 
-        const bites = header.split(/;/);
-        for (let bite of bites) {
-            const crumbs = bite.split("=", 2);
-            const name = crumbs.length > 0 ? crumbs[0].trim() : "";
-            let value = crumbs.length > 1 ? crumbs[1].trim() : "";
-            if (value.startsWith("\"") && value.endsWith("\"") && value.length > 1) {
-                value = value.substring(1, value.length - 1);
+        if (!name) {
+            return undefined;
+        }
+
+        const rawValue = separator === -1 ? "" : pair.slice(separator + 1).trim();
+        const cookie = new Cookie(name, HttpHeaderReader.unquoteCookieValue(rawValue));
+
+        for (const attribute of attributes) {
+            const segment = attribute.trim();
+            if (!segment) {
+                continue;
             }
 
-            if (!cookie) {
-                cookie = new Cookie(name, value);
-            } else {
-                let param = name.toLowerCase();
-                if (param.startsWith("comment")) {
+            const equals = segment.indexOf("=");
+            const key = (equals === -1 ? segment : segment.slice(0, equals)).trim().toLowerCase();
+            const value = equals === -1
+                ? ""
+                : HttpHeaderReader.unquoteCookieValue(segment.slice(equals + 1).trim());
+
+            switch (key) {
+                case "comment":
                     cookie.comment = value;
-                } else if (param.startsWith("domain")) {
+                    break;
+                case "domain":
                     cookie.domain = value;
-                } else if (param.startsWith("max-age")) {
-                    cookie.maxAge = Number.parseInt(value);
-                } else if (param.startsWith("path")) {
+                    break;
+                case "max-age": {
+                    const maxAge = Number.parseInt(value, 10);
+                    if (!Number.isNaN(maxAge)) {
+                        cookie.maxAge = maxAge;
+                    }
+                    break;
+                }
+                case "path":
                     cookie.path = value;
-                } else if (param.startsWith("secure")) {
+                    break;
+                case "secure":
                     cookie.secure = true;
-                } else if (param.startsWith("version")) {
-                    cookie.version = Number.parseInt(value);
-                } else if (param.startsWith("httponly")) {
+                    break;
+                case "version": {
+                    const version = Number.parseInt(value, 10);
+                    if (!Number.isNaN(version)) {
+                        cookie.version = version;
+                    }
+                    break;
+                }
+                case "httponly":
                     cookie.httpOnly = true;
-                } else if (param.startsWith("expires")) {
-                    cookie.expiry = new Date(value);
+                    break;
+                case "expires": {
+                    const expiry = new Date(value);
+                    if (!Number.isNaN(expiry.getTime())) {
+                        cookie.expiry = expiry;
+                    }
+                    break;
+                }
+                case "samesite": {
+                    const sameSite = Object.values(SameSite)
+                        .find(candidate => candidate.toLowerCase() === value.toLowerCase());
+                    if (sameSite) {
+                        cookie.sameSite = sameSite;
+                    }
+                    break;
                 }
             }
         }
 
         return cookie;
+    }
+
+    private static splitCookieHeader(header: string): string[] {
+        const segments: string[] = [];
+        let start = 0;
+        let quoted = false;
+        let escaped = false;
+
+        for (let i = 0; i < header.length; i++) {
+            const character = header.charAt(i);
+
+            if (escaped) {
+                escaped = false;
+            } else if (quoted && character === "\\") {
+                escaped = true;
+            } else if (character === "\"") {
+                quoted = !quoted;
+            } else if (character === ";" && !quoted) {
+                segments.push(header.slice(start, i));
+                start = i + 1;
+            }
+        }
+
+        segments.push(header.slice(start));
+        return segments;
+    }
+
+    private static unquoteCookieValue(value: string): string {
+        if (value.length >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            return value.slice(1, -1).replace(/\\([\s\S])/g, "$1");
+        }
+
+        return value;
     }
 }

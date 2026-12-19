@@ -52,6 +52,10 @@ export class RequestContext {
         this._req.header(key, value);
     }
 
+    addHeader(key: string, value: string) {
+        this._req.addHeader(key, value);
+    }
+
     url(): URL {
         return this._req.getUrl();
     }

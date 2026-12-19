@@ -1,5 +1,5 @@
 import {Method} from "../method";
-import {URL, urlToHttpOptions} from "url";
+import {URL} from "url";
 import {Encoding} from "../encoding";
 import {Response, ResponseContext} from "../response";
 import {CacheControl} from "../cache-control";
@@ -32,7 +32,7 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
         this._url = url;
         this._client = client;
         this._method = Method.GET;
-        this.headers = this._client.headers;
+        this.headers = this._client.headers.clone();
         this._abortSignal = abortSignal;
     }
 
@@ -41,7 +41,7 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
     }
 
     private setHeader(key: string, value: string) {
-        this.headers.add(new Header(key, value));
+        this.headers.set(new Header(key, value));
     }
 
     accept(mediaType: MediaType): RequestBuilder {
@@ -77,7 +77,17 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
     }
 
     cookie(cookie: Cookie): RequestBuilder {
-        this.setHeader(HttpHeaders.COOKIE, cookie.toString());
+        const values: string[] = [];
+        const current = this.headers.get(HttpHeaders.COOKIE);
+
+        if (current) {
+            for (const header of current) {
+                values.push(header.value);
+            }
+        }
+
+        values.push(cookie.toRequestString());
+        this.setHeader(HttpHeaders.COOKIE, values.join("; "));
 
         return this;
     }
@@ -89,11 +99,19 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
     }
 
     get(): Promise<Response> {
+        this._method = Method.GET;
+
         return this.makeRequest();
     }
 
     header(key: string, value: string): RequestBuilder {
         this.setHeader(key, value);
+
+        return this;
+    }
+
+    addHeader(key: string, value: string): RequestBuilder {
+        this.headers.append(new Header(key, value));
 
         return this;
     }
@@ -112,7 +130,7 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
     }
 
     protected executePreFilters(request: RequestContext) {
-        for (let filters of this._client.filters.subMap(Number.MIN_SAFE_INTEGER, 0)) {
+        for (let filters of this._client.filters.subMap(Number.MIN_SAFE_INTEGER, 0, true, false)) {
             for (const [_, filter] of filters.entries()) {
                 filter.filter(request);
             }
@@ -129,7 +147,7 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
 
     private makeRequest<T>(entity?: Entity<T>): Promise<Response> {
 
-        if (entity) {
+        if (entity && !this.headers.get(HttpHeaders.CONTENT_TYPE)) {
             this.header(HttpHeaders.CONTENT_TYPE, entity.mediaType.toString());
         }
 
@@ -174,6 +192,9 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
                         cb(error);
                     }
                 });
+            }, (error) => {
+                sink.destroy(error);
+                cb(error);
             });
     }
 }
@@ -181,13 +202,11 @@ export abstract class NodeRequest implements RequestBuilder, RequestContextStrea
 export class Http2NodeRequest extends NodeRequest {
 
     private readonly _req: ClientHttp2Session;
-    private readonly _responseHeaders: MultiValueMap<Header>;
     private readonly _error?: Error;
 
     constructor(client: Client, url: URL, session: ClientHttp2Session, abortSignal?: AbortSignal, error?: Error) {
         super(client, url, abortSignal);
         this._req = session;
-        this._responseHeaders = new MultiValueMap<Header>();
         this._error = error;
     }
 
@@ -198,8 +217,14 @@ export class Http2NodeRequest extends NodeRequest {
 
         return new Promise((resolve, reject) => {
 
-
             const requestContext = new RequestContext(this);
+
+            try {
+                this.executePreFilters(requestContext);
+            } catch (error) {
+                reject(error);
+                return;
+            }
 
             const headers = fromMap(this.headers);
 
@@ -215,27 +240,31 @@ export class Http2NodeRequest extends NodeRequest {
 
                 const response = new NodeResponse(responseHeaders, stream, responseHeaders[":status"]);
 
-                this.executePostFilters(requestContext, response);
-
-                resolve(response);
+                try {
+                    this.executePostFilters(requestContext, response);
+                    resolve(response);
+                } catch (error) {
+                    response.close();
+                    reject(error);
+                }
             });
 
             stream.on("error", (error) => {
                 reject(error);
-            })
+            });
+
+            if (this._client.timeout !== undefined) {
+                stream.setTimeout(this._client.timeout);
+            }
 
             stream.on("timeout", () => {
                 stream.destroy(new Error("Client Timeout"))
             });
 
-            this.executePreFilters(requestContext);
-
             if (entity) {
                 Http2NodeRequest
                     .writeEntity(entity, stream, this._transformers, reject)
                     .catch(reject);
-            } else {
-                stream.end();
             }
         });
     }
@@ -245,26 +274,7 @@ export class Http2NodeRequest extends NodeRequest {
      * @private
      */
     private getPath(): string {
-        const urlParts = urlToHttpOptions(this._url);
-        let path = "/";
-
-        if (urlParts.path) {
-            path = urlParts.path;
-        }
-
-        //@ts-ignore
-        if (urlParts.search) {
-            //@ts-ignore
-            path += urlParts.search
-        }
-
-        //@ts-ignore
-        if (urlParts.hash) {
-            //@ts-ignore
-            path += urlParts.hash
-        }
-
-        return path;
+        return `${this._url.pathname || "/"}${this._url.search}`;
     }
 }
 
@@ -277,6 +287,13 @@ export class HttpNodeRequest extends NodeRequest {
         return new Promise<Response>((resolve, reject) => {
 
             const requestContext = new RequestContext(this);
+
+            try {
+                this.executePreFilters(requestContext);
+            } catch (error) {
+                reject(error);
+                return;
+            }
 
             const lib = this._url.protocol === 'https:' ? https : http;
 
@@ -294,9 +311,13 @@ export class HttpNodeRequest extends NodeRequest {
                     response,
                     response.statusCode);
 
-                this.executePostFilters(requestContext, nodeResponse);
-
-                resolve(nodeResponse);
+                try {
+                    this.executePostFilters(requestContext, nodeResponse);
+                    resolve(nodeResponse);
+                } catch (error) {
+                    nodeResponse.close();
+                    reject(error);
+                }
             });
 
             this.req.once('timeout', () => {
@@ -306,8 +327,6 @@ export class HttpNodeRequest extends NodeRequest {
             this.req.once('error', (error) => {
                 reject(error);
             });
-
-            this.executePreFilters(requestContext);
 
             if (entity) {
                 HttpNodeRequest

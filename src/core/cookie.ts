@@ -36,7 +36,7 @@ export class Cookie implements Equals, Identifiable, Cloneable<Cookie> {
                 sameSite?: SameSite) {
         this._name = name;
         this._value = value || "";
-        this._version = version || 1;
+        this._version = version ?? 1;
         this._path = path;
         this._domain = domain;
         this._comment = comment;
@@ -184,12 +184,25 @@ export class Cookie implements Equals, Identifiable, Cloneable<Cookie> {
         return HttpHeaderReader.parseCookie(header);
     }
 
+    /**
+     * Serialize the cookie for a {@code Cookie} request header.
+     * Cookie attributes belong to {@code Set-Cookie} and must not be sent back to the server.
+     */
+    toRequestString(): string {
+        const buffer = [`${this.name}`, "="];
+        HttpHeaderReader.appendQuotedIfWhitespace(buffer, this.value);
+
+        return buffer.join("");
+    }
+
     toString(): string {
         const buffer = [`${this.name}`, "="];
 
-        HttpHeaderReader.appendQuotedIfWhitespace(buffer, this.value)
+        HttpHeaderReader.appendQuotedIfWhitespace(buffer, this.value);
 
-        buffer.push(`;Version=${this.version}`);
+        if (this.version !== 1) {
+            buffer.push(`;Version=${this.version}`);
+        }
 
         if (this.comment) {
             buffer.push(";Comment=")
@@ -206,8 +219,8 @@ export class Cookie implements Equals, Identifiable, Cloneable<Cookie> {
             HttpHeaderReader.appendQuotedIfWhitespace(buffer, this.path);
         }
 
-        if (this.maxAge && this.maxAge != -1) {
-            buffer.push(`;MaxAge=${this.maxAge}`);
+        if (this.maxAge !== undefined && this.maxAge !== -1) {
+            buffer.push(`;Max-Age=${this.maxAge}`);
         }
 
         if (this.secure) {
@@ -219,7 +232,7 @@ export class Cookie implements Equals, Identifiable, Cloneable<Cookie> {
         }
 
         if (this.expiry) {
-            buffer.push(`;Expires=${this.expiry.toDateString()}`)
+            buffer.push(`;Expires=${this.expiry.toUTCString()}`)
         }
 
         if (this.sameSite) {

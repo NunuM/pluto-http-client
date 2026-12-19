@@ -21,6 +21,22 @@ export class MultiValueMap<T extends Cloneable<T> & Equals & Identifiable> {
         return true;
     }
 
+    public set(obj: T): void {
+        this._items.set(obj.id().toLowerCase(), new List<T>([obj]));
+    }
+
+    public append(obj: T): void {
+        const k = obj.id().toLowerCase();
+        const list = this._items.get(k);
+
+        if (!list) {
+            this._items.set(k, new List<T>([obj]));
+            return;
+        }
+
+        list.append(obj);
+    }
+
     public get(key: string): List<T> | undefined {
         return this._items.get(key.toLowerCase());
     }
@@ -432,16 +448,12 @@ export class TreeMap<K, T extends Equals> implements Iterable<T> {
 export class TreeMultiValueMap<K, T extends Equals> extends TreeMap<K, List<T>> {
 
     put(k: K, value: T): List<T> | undefined {
-        const list = new List([value]);
-        const ret = super.set(k, list);
+        const previous = super.set(k, new List<T>());
+        const list = new List<T>(previous ? Array.from(previous) : []);
+        list.push(value);
+        super.set(k, list);
 
-        if (ret) {
-            for (const [_, v] of ret.entries()) {
-                list.push(v);
-            }
-        }
-
-        return ret;
+        return previous;
     }
 
 
@@ -463,9 +475,17 @@ export class TreeMultiValueMap<K, T extends Equals> extends TreeMap<K, List<T>> 
 
 export class List<T extends Equals> extends Array<T> implements Equals {
 
-    constructor(elements: T[] = []) {
+    constructor(elements: T[] | number = []) {
         super();
-        this.push(...elements);
+
+        if (typeof elements === "number") {
+            this.length = elements;
+            return;
+        }
+
+        for (const element of elements) {
+            this.push(element);
+        }
     }
 
     contains(obj: T): boolean {
@@ -479,7 +499,17 @@ export class List<T extends Equals> extends Array<T> implements Equals {
 
 
     push(...items: T[]): number {
-        return super.push(...items.filter(i => !this.contains(i)));
+        for (const item of items) {
+            if (!this.contains(item)) {
+                super.push(item);
+            }
+        }
+
+        return this.length;
+    }
+
+    append(...items: T[]): number {
+        return super.push(...items);
     }
 
     clone(): List<T> {
@@ -493,6 +523,10 @@ export class List<T extends Equals> extends Array<T> implements Equals {
         }
 
         if (!(other instanceof List)) {
+            return false;
+        }
+
+        if (other.length !== this.length) {
             return false;
         }
 

@@ -54,6 +54,21 @@ export class MediaType implements Equals {
         return this.subtype === "*";
     }
 
+    public getParameter(name: string): string | undefined {
+        if (!this._parameters) {
+            return undefined;
+        }
+
+        const lowerName = name.toLowerCase();
+        for (const [key, value] of this._parameters) {
+            if (key.toLowerCase() === lowerName) {
+                return value;
+            }
+        }
+
+        return undefined;
+    }
+
     public isCompatible(other?: MediaType): boolean {
         if (!other) {
             return false;

@@ -42,7 +42,8 @@ export enum HttpHeaders {
 export function fromMap(multiValueMap: MultiValueMap<Header>): { [key: string]: string } {
     const obj: { [key: string]: string } = {};
     for (let [k, headers] of multiValueMap.entries()) {
-        const values = Array.from(headers.entries()).map(([_, h]) => h.value).join(",")
+        const separator = k === HttpHeaders.COOKIE.toLowerCase() ? "; " : ",";
+        const values = Array.from(headers.entries()).map(([_, h]) => h.value).join(separator);
         if (headers.length > 0) {
             obj[headers[0].key] = values;
         } else {

@@ -16,9 +16,10 @@ export class NodeResponse implements ResponseContext {
     private _mediaType?: MediaType;
     private _cookies?: MultiValueMap<Cookie>;
     private _etag?: EntityTag;
+    private _bodyUsed = false;
 
     constructor(private _headers: MultiValueMapType,
-                private response: Readable,
+                response: Readable,
                 private _statusCode: number = -1) {
         this._reader = response;
     }
@@ -36,14 +37,14 @@ export class NodeResponse implements ResponseContext {
     getCookies(): MultiValueMap<Cookie> {
 
         if (!this._cookies) {
-            this._cookies = new MultiValueMap();
+            const cookies = new MultiValueMap<Cookie>();
+            this._cookies = cookies;
 
             if (Array.isArray(this._headers['set-cookie'])) {
                 this._headers['set-cookie'].forEach((c) => {
                     const someCookie = Cookie.fromString(c);
                     if (someCookie) {
-                        // @ts-ignore
-                        this._cookies.add(someCookie);
+                        cookies.add(someCookie);
                     }
                 });
             }
@@ -88,9 +89,7 @@ export class NodeResponse implements ResponseContext {
                 // @ts-ignore
                 this._mediaType = MediaType.fromString(this._headers["content-type"]);
             } catch (e) {
-                if (process.env.PLUTO_DEBUG) {
-                    console.debug("Error parsing ETAG:", e);
-                }
+                console.debug("Error parsing Media-Type:", e);
             }
         }
 
@@ -145,30 +144,58 @@ export class NodeResponse implements ResponseContext {
     readEntity<T>(unmarshaller: Writable | Unmarshal<T>): Writable | Promise<T> {
 
         if (unmarshaller instanceof Writable) {
-            return this._reader.pipe(unmarshaller);
+            return this.consumeReader().pipe(unmarshaller);
+        }
+
+        let reader: Readable;
+        try {
+            reader = this.consumeReader();
+        } catch (error) {
+            return Promise.reject(error);
         }
 
         return new Promise((resolve, reject) => {
 
-            const buff: Uint8Array[] = [];
+            const buff: Buffer[] = [];
+            let settled = false;
 
-            this._reader.on('error', (e) => {
-                reject(e);
+            const fail = (error: Error) => {
+                if (!settled) {
+                    settled = true;
+                    reject(error);
+                }
+            };
+
+            const complete = (chunks: Buffer[]) => {
+                if (settled) {
+                    return;
+                }
+
+                settled = true;
+                Promise.resolve()
+                    .then(() => unmarshaller.unmarshal(Buffer.concat(chunks), this.getMediaType()))
+                    .then(resolve, reject);
+            };
+
+            if (reader.readableEnded) {
+                complete([]);
+                return;
+            }
+
+            reader.once('error', fail);
+
+            reader.on('data', (chunk: Buffer | string) => {
+                buff.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
             });
 
-            this._reader.on('data', (chunk) => {
-                buff.push(chunk);
+            reader.once('end', () => {
+                complete(buff);
             });
 
-            this._reader.on('end', () => {
-                unmarshaller
-                    .unmarshal(Buffer.concat(buff), this.getMediaType())
-                    .then((t) => {
-                        resolve(t);
-                    })
-                    .catch((e) => {
-                        reject(e);
-                    });
+            reader.once('close', () => {
+                if (!reader.readableEnded) {
+                    fail(new Error("Response stream closed before the body was fully read"));
+                }
             });
         });
     }
@@ -187,6 +214,17 @@ export class NodeResponse implements ResponseContext {
         this._reader.destroy();
     }
 
+    private consumeReader(): Readable {
+        if (this._bodyUsed) {
+            throw new Error("Response body has already been consumed");
+        }
+
+        if (this._reader.destroyed) {
+            throw new Error("Response body is closed");
+        }
+
+        this._bodyUsed = true;
+        return this._reader;
+    }
+
 }
-
-

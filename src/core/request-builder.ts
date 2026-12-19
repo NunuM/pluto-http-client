@@ -61,6 +61,15 @@ export interface RequestBuilder {
     header(key: string, value: string): RequestBuilder;
 
     /**
+     * Append a value to a request header that allows multiple values.
+     * The caller is responsible for using field names whose semantics support repeated values.
+     * @param key - The header key.
+     * @param value - The additional header value.
+     * @example builder.addHeader('X-Request-Tag', 'batch');
+     */
+    addHeader(key: string, value: string): RequestBuilder;
+
+    /**
      * Perform an HTTP GET request.
      * @returns A promise that resolves to the response.
      * @example builder.get().then(response => { ... });
